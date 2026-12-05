@@ -10,6 +10,20 @@ THEME = "srmodes"
 
 # (name, [body lines], max_steps)
 CASES = [
+    # Expected from probe_dm's ARCHITECTURE-NOTES characterization. No
+    # hardware dump for this new program has been captured; b24 is unsealed.
+    ("dm_four_stage_characterization", [
+        "movec #>$c00300,sr",
+        "move #>$abcdef,x0", "move #>$edcba9,x1",
+        "move #>$fedcba,y0", "move #>$345678,y1",
+        "ori #$40,mr", "nop", "nop",
+        "mpy y0,x0,a", "move a0,x:$30",
+        "mac x1,y0,a", "move a0,x:$31",
+        "mac x0,y1,a", "move a0,x:$32",
+        "mac y1,x1,a", "move a0,x:$33",
+        "andi #$bf,mr", "nop", "nop",
+        "movec #>$c00300,sr",
+    ], 100),
     # --- authored in bank b9 ---
     # SM saturation mode (SR bit 20): clamp on 48-bit crossings. First
     # case doubles as the isolated silicon probe for the mode itself.

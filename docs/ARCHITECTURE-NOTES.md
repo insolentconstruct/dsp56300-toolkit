@@ -648,8 +648,10 @@ word (MOVEC ea form with MMMRRR=110100). The MOVEC ddddd code is the low
 ## Arithmetic Mode Bits: DM, SA, SC (silicon-probed)
 
 Probes `tools/difftest/out/probe_dm`, `probe_sa`, `probe_sc` — isolated
-boots on MCPX GP silicon, zero wedges. All three modes are still
-unimplemented in the emulator; these are the characterization results.
+boots on MCPX GP silicon, zero wedges. SA and SC remain unimplemented.
+The two JIT paths implement the characterized DM four-stage arithmetic;
+these are the characterization results, not new captures. The referenced
+`out/probe_*` files are not tracked in this repository.
 
 ### DM — Double-Precision Multiply mode (SR bit 14)
 
@@ -676,6 +678,15 @@ write to A simply did not happen. One data point; the manual calls
 this UB ("do not use"). Plain moves of a2/a1/a0 are unaffected by DM.
 
 Mode entry/exit: `ori #$40,mr` / `andi #$bf,mr` + 2 nops, proven.
+
+Implementation boundary: DM signedness and shifts are selected from the
+live SR in generated code, including cached single-step functions. The
+unit tests compare the sequence to an independent signed 48x48 product
+and exercise mode entry/exit and cache reuse. Bank b24 is a newly authored
+expected-from-characterization program, unsealed and without a hardware
+golden. Flags use the existing MPY/MAC rules; those rules, combined-mode
+interactions, rounded forms, and the observed off-algorithm no-write case
+have not been validated by a retained DM hardware dump.
 
 ### SA — Sixteen-bit Arithmetic mode (SR bit 17)
 

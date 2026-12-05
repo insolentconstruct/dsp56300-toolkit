@@ -1,4 +1,91 @@
 use super::*;
+
+#[test]
+fn test_dm_four_stage_product() {
+    // Expected from probe_dm's characterization, not a captured golden:
+    // ARCHITECTURE-NOTES, Arithmetic Mode Bits. Compare with a true signed
+    // 48x48 product, independently of the staged implementation.
+    for block in [false, true] {
+        for (x, y) in [
+            (0x123456abcdefi64, 0x765432fedcbai64),
+            (-1, -1),
+            (-0x123456789abc, 0x345678fedcba),
+            (-(1i64 << 47), -(1i64 << 47)),
+            (0, -1),
+        ] {
+            let mut jit = JitEngine::new(PRAM_SIZE);
+            let mut xram = [0u32; XRAM_SIZE];
+            let mut yram = [0u32; YRAM_SIZE];
+            let mut pram = [0u32; PRAM_SIZE];
+            // MPY y0,x0,a; MAC x1,y0,a; MAC x0,y1,a; MAC y1,x1,a.
+            pram[..5].copy_from_slice(&[0x2000d0, 0x2000e2, 0x2000c2, 0x2000f2, 0x000087]);
+            let mut s = DspState::new(MemoryMap::test(&mut xram, &mut yram, &mut pram));
+            s.registers[reg::SR] = 1 << sr::DM;
+            s.registers[reg::X0] = x as u32 & 0xffffff;
+            s.registers[reg::X1] = (x >> 24) as u32 & 0xffffff;
+            s.registers[reg::Y0] = y as u32 & 0xffffff;
+            s.registers[reg::Y1] = (y >> 24) as u32 & 0xffffff;
+            if block {
+                s.run(&mut jit, 100);
+            } else {
+                for _ in 0..4 {
+                    run_one(&mut s, &mut jit);
+                }
+            }
+            let expected = ((2 * x as i128 * y as i128) >> 48) as u64;
+            let actual = ((s.registers[reg::A2] as u64) << 48)
+                | ((s.registers[reg::A1] as u64) << 24)
+                | s.registers[reg::A0] as u64;
+            assert_eq!(
+                actual,
+                expected & 0x00ff_ffff_ffff_ffff,
+                "block={block}, x={x}, y={y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_dm_mode_changes_with_cached_code() {
+    // Entry/exit spelling from probe_dm; the final two products distinguish
+    // unsigned LSPs in DM from signed operands after DM is cleared.
+    for block in [false, true] {
+        let mut jit = JitEngine::new(PRAM_SIZE);
+        let mut xram = [0u32; XRAM_SIZE];
+        let mut yram = [0u32; YRAM_SIZE];
+        let mut pram = [0u32; PRAM_SIZE];
+        pram[..10].copy_from_slice(&[
+            0x0040f8, 0, 0, 0x2000d0, // ori #$40,mr; nops; mpy y0,x0,a
+            0x00bfb8, 0, 0, 0x2000d8, // andi #$bf,mr; nops; mpy y0,x0,b
+            0x000087, 0,
+        ]);
+        let mut s = DspState::new(MemoryMap::test(&mut xram, &mut yram, &mut pram));
+        s.registers[reg::X0] = 0xffffff;
+        s.registers[reg::Y0] = 0xffffff;
+        if block {
+            s.run(&mut jit, 100);
+        } else {
+            for _ in 0..8 {
+                run_one(&mut s, &mut jit);
+            }
+        }
+        assert_eq!(s.registers[reg::A1], 0xfffffc);
+        assert_eq!(s.registers[reg::A2], 1);
+        assert_eq!(s.registers[reg::B0], 2);
+        assert_eq!(s.registers[reg::B1], 0);
+        assert_eq!(s.registers[reg::B2], 0);
+
+        // The exact same opcode cache entry must observe host SR changes too.
+        for dm in [false, true, false] {
+            s.pc = 3;
+            s.registers[reg::SR] = if dm { 1 << sr::DM } else { 0 };
+            run_one(&mut s, &mut jit);
+            assert_eq!(s.registers[reg::A2], u32::from(dm));
+            assert_eq!(s.registers[reg::A1], if dm { 0xfffffc } else { 0 });
+        }
+    }
+}
+
 #[test]
 fn test_inc_dec() {
     let mut jit = JitEngine::new(PRAM_SIZE);

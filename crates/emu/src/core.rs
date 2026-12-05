@@ -661,7 +661,7 @@ impl DspState {
         }
         if sr & (1 << sr::DM) != 0 && self.warned_bits & W_DM == 0 {
             eprintln!(
-                "WARNING: DSP56300 double-precision multiply mode (DM, SR bit 14) enabled at PC=${:06X} - not implemented",
+                "WARNING: DSP56300 double-precision multiply mode (DM, SR bit 14) enabled at PC=${:06X} - partially implemented (characterized MPY/MAC sequence only)",
                 self.pc
             );
             new_warnings |= W_DM;

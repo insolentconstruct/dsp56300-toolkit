@@ -7,8 +7,8 @@ below are stored in registers but do not affect execution behavior.
 
 ## 1. Unimplemented SR Mode Bits
 
-SA, SC, and DM are silicon-characterized and **deliberately
-deferred**, not TODO: they are DSP56000-compat shims / a DMAC-superseded
+SA and SC remain deferred. DM has partial support for its characterized
+four-stage multiply sequence. These modes are DSP56000-compat shims / a DMAC-superseded
 multiply mode with no observed use in the workloads tested. The sticky runtime
 warnings (`check_unimplemented_modes`) will surface any program that
 exercises them; the characterization in ARCHITECTURE-NOTES makes them
@@ -44,8 +44,12 @@ Bits".
 When DM=1, four specific MPY/MAC register combinations implement a 48x48->96-bit
 double-precision multiply. The DSP56300 manual recommends using DMAC instead.
 
-**Status:** Stored but never read. Affected operations always execute in
-single-precision mode. Silicon-characterized (probe_dm): the
+**Status:** The four characterized MPY/MAC register combinations use DM
+signedness and the stage-2/4 accumulator shifts in both JIT paths. Mode
+tests use characterization expectations, not new hardware captures.
+Rounded and off-algorithm operations retain their previous behavior;
+the warning remains because DM support is incomplete. Interactions with
+SA, SM and scaling have not been characterized. Silicon-characterized (probe_dm): the
 four-op algorithm semantics are exactly pinned (uu/su/us/ss signedness
 per stage, built-in 24-bit arithmetic right shift on stages 2 and 4;
 verified against the true 96-bit product), so DM is now implementable.

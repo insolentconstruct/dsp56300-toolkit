@@ -47,6 +47,8 @@ class Bank:
 
 
 BANKS = {
+    # Expected-from-characterization only; no hardware capture or golden.
+    "b24": Bank(cases=("dm_four_stage_characterization",), sealed=False),
     "b0": Bank(
         cases=(
             "move_imm",

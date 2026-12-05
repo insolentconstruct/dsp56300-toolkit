@@ -577,11 +577,31 @@ impl<'a> Emitter<'a> {
     /// Shared multiply core: load sources, multiply, shift, optionally negate.
     /// Returns the 56-bit product result.
     pub(super) fn emit_alu_mpy_core(&mut self, s1: usize, s2: usize, negate: bool) -> Value {
+        self.emit_alu_mpy_mode(s1, s2, negate, false)
+    }
+
+    fn emit_alu_mpy_mode(&mut self, s1: usize, s2: usize, negate: bool, dm: bool) -> Value {
         let s1_32 = self.load_reg(s1);
         let s2_32 = self.load_reg(s2);
 
-        let s1_64 = self.sext24_to_i64(s1_32);
-        let s2_64 = self.sext24_to_i64(s2_32);
+        let mut s1_64 = self.sext24_to_i64(s1_32);
+        let mut s2_64 = self.sext24_to_i64(s2_32);
+        // probe_dm (ARCHITECTURE-NOTES, Arithmetic Mode Bits): LSP
+        // registers are unsigned, MSP registers signed. Read DM at runtime
+        // so cached step functions and inline blocks see guest SR changes.
+        if dm && Self::dm_pair(s1, s2) {
+            let mode = self.load_sr_transparent();
+            let dm = self.builder.ins().band_imm_u(mode, 1 << sr::DM);
+            let enabled = self.builder.ins().icmp_imm_u(IntCC::NotEqual, dm, 0);
+            if matches!(s1, reg::X0 | reg::Y0) {
+                let unsigned = self.zext24_to_i64(s1_32);
+                s1_64 = self.builder.ins().select(enabled, unsigned, s1_64);
+            }
+            if matches!(s2, reg::X0 | reg::Y0) {
+                let unsigned = self.zext24_to_i64(s2_32);
+                s2_64 = self.builder.ins().select(enabled, unsigned, s2_64);
+            }
+        }
 
         let product = self.builder.ins().imul(s1_64, s2_64);
 
@@ -599,8 +619,30 @@ impl<'a> Emitter<'a> {
         self.mask56(result)
     }
 
+    fn dm_pair(s1: usize, s2: usize) -> bool {
+        matches!(
+            (s1, s2),
+            (reg::Y0, reg::X0) | (reg::X1, reg::Y0) | (reg::X0, reg::Y1) | (reg::Y1, reg::X1)
+        )
+    }
+
+    fn dm_mac_acc(&mut self, s1: usize, s2: usize, acc: Value) -> Value {
+        if matches!((s1, s2), (reg::X1, reg::Y0) | (reg::Y1, reg::X1)) {
+            // probe_dm stages 2 and 4 shift independently of parallel stores.
+            let signed = self.sext56_to_i64(acc);
+            let shifted = self.builder.ins().sshr_imm_u(signed, 24);
+            let shifted = self.mask56(shifted);
+            let mode = self.load_sr_transparent();
+            let dm = self.builder.ins().band_imm_u(mode, 1 << sr::DM);
+            let enabled = self.builder.ins().icmp_imm_u(IntCC::NotEqual, dm, 0);
+            self.builder.ins().select(enabled, shifted, acc)
+        } else {
+            acc
+        }
+    }
+
     pub(super) fn emit_alu_mpy(&mut self, s1: usize, s2: usize, d: Accumulator, negate: bool) {
-        let result56 = self.emit_alu_mpy_core(s1, s2, negate);
+        let result56 = self.emit_alu_mpy_mode(s1, s2, negate, true);
         let result56 = self.emit_saturate_sm(result56);
         self.store_acc(d, result56);
         self.set_flags_nz_clear_v_sm(result56);
@@ -615,8 +657,9 @@ impl<'a> Emitter<'a> {
     }
 
     pub(super) fn emit_alu_mac(&mut self, s1: usize, s2: usize, d: Accumulator, negate: bool) {
-        let result56 = self.emit_alu_mpy_core(s1, s2, negate);
+        let result56 = self.emit_alu_mpy_mode(s1, s2, negate, true);
         let acc = self.load_acc(d);
+        let acc = self.dm_mac_acc(s1, s2, acc);
         let sum = self.builder.ins().iadd(acc, result56);
         let sum56 = self.mask56(sum);
         let saturated = self.emit_saturate_sm(sum56);
